@@ -138,8 +138,11 @@ const escReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* ===== STATUS ===== */
 function setStatus(text, spinning = false) {
-    document.getElementById('invStatus').textContent = text;
-    document.getElementById('syncBtn').querySelector('i').classList.toggle('spinning', spinning);
+    const statusEl = document.getElementById('invStatus');
+    if (statusEl) statusEl.textContent = text;
+    // lucide swaps the <i data-lucide> for an <svg>, so match either one.
+    const icon = document.querySelector('#syncBtn svg, #syncBtn i');
+    if (icon) icon.classList.toggle('spinning', spinning);
 }
 
 /* ===== CSV PARSER ===== */
@@ -184,6 +187,7 @@ window.syncInventory = async function(silent = false) {
         document.getElementById('noInvWarning').classList.add('hidden');
         if (!silent) alert('ซิงก์ข้อมูลสำเร็จ');
     } catch(e) {
+        console.error('Sync error:', e);
         setStatus('ซิงก์ไม่สำเร็จ');
         if (!silent) alert('ซิงก์ไม่สำเร็จ: ' + e.message);
     }
