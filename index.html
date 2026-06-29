@@ -127,6 +127,7 @@ const TIERS = [
     { min_qty: 6,  share_pct: 25 }
 ].sort((a, b) => b.min_qty - a.min_qty);
 const MIN_ORDER_MULT = 8;
+const MIN_MARGIN_PCT = 7;   // กำไรขั้นต่ำสำหรับราคาส่ง (% บนราคาขาย)
 
 /* ===== STATE ===== */
 let INVENTORY = [];
@@ -262,6 +263,25 @@ function shiftAC(n) {
 }
 
 /* ===== PRICE CALC ===== */
+// ราคาส่งสำหรับ tier หนึ่ง โดยแบ่งกำไรตาม share_pct
+// แต่ "ลดส่วนลดอัตโนมัติ" เพื่อไม่ให้กำไรต่ำกว่าขั้นต่ำ (MIN_MARGIN_PCT บนราคาขาย)
+function priceForTier(retail, cost, sharePct) {
+    const profit = retail - cost;
+    // ราคาที่ทำให้กำไรพอดี MIN_MARGIN_PCT บนราคาขาย: (price - cost)/price = m  ->  price = cost/(1-m)
+    const floorPrice = cost / (1 - MIN_MARGIN_PCT / 100);
+    const rawWsPrice = retail - profit * (sharePct / 100);
+
+    let wsPrice = Math.max(rawWsPrice, floorPrice);   // ไม่ให้ต่ำกว่าราคาที่กำไรขั้นต่ำ
+    const capped = floorPrice > rawWsPrice + 1e-9;     // floor ดันราคาขึ้น = ส่วนลดถูกจำกัด
+
+    let retailBelowFloor = false;
+    if (wsPrice > retail) { wsPrice = retail; retailBelowFloor = true; } // แม้ราคาปลีกก็ยังกำไรต่ำกว่าเกณฑ์
+
+    const discount  = retail - wsPrice;
+    const marginPct = wsPrice > 0 ? (wsPrice - cost) / wsPrice * 100 : 0;
+    return { wsPrice, discount, marginPct, capped, retailBelowFloor };
+}
+
 function calcPrice(product, qty) {
     const retail = parseFloat(product.retail_price);
     const cost   = parseFloat(product.cost);
@@ -271,16 +291,30 @@ function calcPrice(product, qty) {
     if (isNaN(retail)) return { status: 'no_retail', stock };
     if (isNaN(cost))   return { status: 'no_cost',   stock, retail };
     const profit = retail - cost;
-    if (profit <= 0)   return { status: 'no_profit',  stock, retail };
+    if (profit <= 0)   return { status: 'no_profit',  stock, retail, cost };
 
     const tier = TIERS.find(t => qty >= t.min_qty) || null;
-    if (!tier) return { status: 'below_min', stock, retail, minQty: TIERS[TIERS.length - 1].min_qty };
+    if (!tier) return { status: 'below_min', stock, retail, cost, minQty: TIERS[TIERS.length - 1].min_qty };
 
-    const discount = profit * (tier.share_pct / 100);
-    const wsPrice  = retail - discount;
-    const total    = qty * wsPrice;
+    const p = priceForTier(retail, cost, tier.share_pct);
+    const total          = qty * p.wsPrice;
+    const profitPerUnit  = p.wsPrice - cost;
+    const totalProfit    = profitPerUnit * qty;
     const minOrder = cost * MIN_ORDER_MULT;
-    return { status: total >= minOrder ? 'success' : 'min_order_not_met', stock, retail, cost, tier, discount, wsPrice, total, minOrder };
+    return {
+        status: total >= minOrder ? 'success' : 'min_order_not_met',
+        stock, retail, cost, tier, total, minOrder,
+        wsPrice: p.wsPrice, discount: p.discount, marginPct: p.marginPct,
+        capped: p.capped, retailBelowFloor: p.retailBelowFloor,
+        profitPerUnit, totalProfit
+    };
+}
+
+// สีตาม % กำไร เทียบกับเกณฑ์ขั้นต่ำ
+function marginTextClass(pct) {
+    if (pct < MIN_MARGIN_PCT) return 'text-red-600';
+    if (pct < 15)             return 'text-amber-600';
+    return 'text-green-600';
 }
 
 /* ===== STOCK BADGE ===== */
@@ -303,13 +337,11 @@ function renderTiers(product, activeQty) {
         tiersEl.innerHTML = `<div class="px-5 py-4 text-sm text-slate-400">ไม่สามารถคำนวณราคาส่งได้</div>`;
         return;
     }
-    const profit = retail - cost;
     const activeTierQty = activeQty ? (TIERS.find(t => activeQty >= t.min_qty)?.min_qty ?? null) : null;
 
     tiersEl.innerHTML = TIERS.map((tier, i) => {
         const nextTier   = TIERS[i - 1];
-        const discount   = profit * (tier.share_pct / 100);
-        const wsPrice    = retail - discount;
+        const p          = priceForTier(retail, cost, tier.share_pct);
         const isActive   = tier.min_qty === activeTierQty;
         const rangeLabel = nextTier ? `${tier.min_qty} – ${nextTier.min_qty - 1} ชิ้น` : `${tier.min_qty}+ ชิ้น`;
         return `
@@ -318,12 +350,19 @@ function renderTiers(product, activeQty) {
                 ${isActive
                     ? `<i data-lucide="check-circle-2" class="w-5 h-5 text-blue-500 flex-shrink-0"></i>`
                     : `<span class="w-5 h-5 flex-shrink-0 block"></span>`}
-                <span class="text-slate-600">ซื้อ <strong class="text-slate-800">${rangeLabel}</strong></span>
+                <div>
+                    <span class="text-slate-600">ซื้อ <strong class="text-slate-800">${rangeLabel}</strong></span>
+                    ${p.capped ? `<div class="text-[11px] text-amber-600 mt-0.5 flex items-center gap-1"><i data-lucide="shield" class="w-3 h-3"></i> จำกัดส่วนลด (กำไรขั้นต่ำ ${MIN_MARGIN_PCT}%)</div>` : ''}
+                </div>
             </div>
             <div class="text-right">
-                <span class="text-2xl font-bold text-blue-600">${n2(wsPrice)}</span>
+                <span class="text-2xl font-bold text-blue-600">${n2(p.wsPrice)}</span>
                 <span class="text-sm text-slate-400 ml-1">บาท/ชิ้น</span>
-                <div class="text-xs text-purple-500 mt-0.5">ส่วนลด ${n2(discount)} บาท/ชิ้น</div>
+                <div class="text-xs mt-0.5">
+                    <span class="text-purple-500">ลด ${n2(p.discount)}</span>
+                    <span class="text-slate-300 mx-1">•</span>
+                    <span class="${marginTextClass(p.marginPct)} font-semibold">กำไร ${n2(p.marginPct, 1)}%</span>
+                </div>
             </div>
         </div>`;
     }).join('<div class="border-t border-slate-100 mx-5"></div>');
@@ -374,8 +413,20 @@ function renderCalc(product, qty) {
                     <p class="text-xs text-slate-400 mt-0.5">บาท</p>
                 </div>
             </div>
-            ${overStock   ? `<p class="mt-4 text-center text-xs text-orange-600 flex items-center justify-center gap-1"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> สต๊อกมีเพียง ${c.stock} ชิ้น — เกินสต๊อก</p>` : ''}
-            ${belowMinOrd ? `<p class="mt-2 text-center text-xs text-amber-600 flex items-center justify-center gap-1"><i data-lucide="info" class="w-3.5 h-3.5"></i> ยอดรวมไม่ถึงขั้นต่ำสำหรับราคาส่ง (ขั้นต่ำ ${n2(c.minOrder)} บาท)</p>` : ''}
+            <div class="grid grid-cols-2 gap-4 text-center mt-4 pt-4 border-t border-blue-200">
+                <div>
+                    <p class="text-xs text-slate-500 mb-1">กำไร/ชิ้น</p>
+                    <p class="text-xl font-bold ${marginTextClass(c.marginPct)}">${n2(c.profitPerUnit)} <span class="text-sm font-semibold">(${n2(c.marginPct, 1)}%)</span></p>
+                </div>
+                <div class="border-l border-blue-200">
+                    <p class="text-xs text-slate-500 mb-1">กำไรรวม</p>
+                    <p class="text-xl font-bold ${marginTextClass(c.marginPct)}">${n2(c.totalProfit)} <span class="text-sm font-normal text-slate-400">บาท</span></p>
+                </div>
+            </div>
+            ${c.capped           ? `<p class="mt-4 text-center text-xs text-amber-600 flex items-center justify-center gap-1"><i data-lucide="shield" class="w-3.5 h-3.5"></i> ส่วนลดถูกจำกัดเพื่อรักษากำไรขั้นต่ำ ${MIN_MARGIN_PCT}%</p>` : ''}
+            ${c.retailBelowFloor ? `<p class="mt-2 text-center text-xs text-red-600 flex items-center justify-center gap-1"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> สินค้านี้กำไรปลีกต่ำกว่า ${MIN_MARGIN_PCT}% อยู่แล้ว — ขายส่งไม่ได้ส่วนลด</p>` : ''}
+            ${overStock          ? `<p class="mt-2 text-center text-xs text-orange-600 flex items-center justify-center gap-1"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> สต๊อกมีเพียง ${c.stock} ชิ้น — เกินสต๊อก</p>` : ''}
+            ${belowMinOrd        ? `<p class="mt-2 text-center text-xs text-amber-600 flex items-center justify-center gap-1"><i data-lucide="info" class="w-3.5 h-3.5"></i> ยอดรวมไม่ถึงขั้นต่ำสำหรับราคาส่ง (ขั้นต่ำ ${n2(c.minOrder)} บาท)</p>` : ''}
         </div>`;
     lucide.createIcons();
 }
@@ -393,7 +444,18 @@ function selectProduct(product) {
     const meta = [product.sku && `SKU: ${product.sku}`, product.barcode && `บาร์โค้ด: ${product.barcode}`].filter(Boolean).join('  •  ');
     document.getElementById('pMeta').textContent = meta;
     document.getElementById('stockBadge').innerHTML = stockBadge(product.stock);
-    document.getElementById('pRetail').textContent = isNaN(+product.retail_price) ? '-' : `${n2(+product.retail_price)} บาท`;
+
+    const retail = parseFloat(product.retail_price);
+    const cost   = parseFloat(product.cost);
+    const pRetailEl = document.getElementById('pRetail');
+    if (isNaN(retail)) {
+        pRetailEl.textContent = '-';
+    } else if (isNaN(cost) || retail <= 0) {
+        pRetailEl.textContent = `${n2(retail)} บาท`;
+    } else {
+        const retailMargin = (retail - cost) / retail * 100;
+        pRetailEl.innerHTML = `${n2(retail)} บาท <span class="${marginTextClass(retailMargin)} text-xs font-semibold ml-1">(กำไรปลีก ${n2(retailMargin, 1)}%)</span>`;
+    }
 
     renderTiers(product, null);
     document.getElementById('qtyInput').value = '';
