@@ -84,6 +84,9 @@
             </div>
         </div>
 
+        <!-- Case (ยกลัง) price alert -->
+        <div id="caseAlert"></div>
+
         <!-- Price tiers -->
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="px-5 py-3 bg-slate-50 border-b border-slate-100">
@@ -170,7 +173,7 @@ window.syncInventory = async function(silent = false) {
 
         const hdrs = rows[0].map(h => (h||'').trim().toLowerCase());
         const fi = (...cs) => { for (const c of cs) { const idx = hdrs.findIndex(h => h.includes(c)); if (idx > -1) return idx; } return -1; };
-        const ix = { name: fi('item name','name'), sku: fi('sku','variant sku'), barcode: fi('barcode'), cost: fi('cost'), price: fi('price','retail price'), stock: fi('in stock','stock') };
+        const ix = { name: fi('item name','name'), sku: fi('sku','variant sku'), barcode: fi('barcode'), cost: fi('cost'), price: fi('price','retail price'), stock: fi('in stock','stock'), incSku: fi('sku of included'), incQty: fi('quantity of included') };
 
         INVENTORY = rows.slice(1).map(r => ({
             name:         ix.name    > -1 ? (r[ix.name]   ||'').trim() : '',
@@ -178,7 +181,9 @@ window.syncInventory = async function(silent = false) {
             barcode:      ix.barcode > -1 ? (r[ix.barcode]||'').trim() : '',
             cost:         ix.cost    > -1 ? (r[ix.cost]   ||'').trim() : '',
             retail_price: ix.price   > -1 ? (r[ix.price]  ||'').trim() : '',
-            stock:        ix.stock   > -1 ? (r[ix.stock]  ||'').trim() : null
+            stock:        ix.stock   > -1 ? (r[ix.stock]  ||'').trim() : null,
+            includedSku:  ix.incSku  > -1 ? (r[ix.incSku] ||'').trim() : '',
+            includedQty:  ix.incQty  > -1 ? (r[ix.incQty] ||'').trim() : ''
         })).filter(p => p.name || p.sku || p.barcode);
 
         try { localStorage.setItem(INV_KEY, JSON.stringify(INVENTORY)); } catch {}
@@ -317,6 +322,46 @@ function marginTextClass(pct) {
     return 'text-green-600';
 }
 
+/* ===== CASE (ยกลัง) LOOKUP ===== */
+// หาสินค้า "ยกลัง" ที่ตั้งราคาไว้แล้วและอ้างถึงสินค้านี้ (ผ่าน SKU of included item)
+function findCaseProducts(sku) {
+    if (!sku) return [];
+    return INVENTORY
+        .filter(p => p.includedSku && p.includedSku === sku)
+        .map(p => {
+            const price = parseFloat(p.retail_price);
+            const qty   = parseFloat(p.includedQty);
+            const perUnit = (!isNaN(price) && !isNaN(qty) && qty > 0) ? price / qty : null;
+            return { name: p.name, sku: p.sku, price, qty, perUnit };
+        })
+        .sort((a, b) => (a.qty || 0) - (b.qty || 0));
+}
+
+function renderCaseAlert(product) {
+    const el = document.getElementById('caseAlert');
+    const cases = findCaseProducts(product.sku);
+    if (!cases.length) { el.innerHTML = ''; return; }
+
+    const rows = cases.map(c => `
+        <div class="flex items-center justify-between py-1.5">
+            <span class="text-sm text-amber-900">${c.name}</span>
+            <span class="text-sm text-amber-900 text-right whitespace-nowrap ml-3">
+                <strong>${n2(c.price)}</strong> บาท
+                ${c.perUnit !== null ? `<span class="text-amber-700">(${n2(c.perUnit)}/ชิ้น)</span>` : ''}
+            </span>
+        </div>`).join('<div class="border-t border-amber-200/60"></div>');
+
+    el.innerHTML = `
+        <div class="bg-amber-50 border border-amber-300 rounded-xl p-4">
+            <div class="flex items-center gap-2 mb-2">
+                <i data-lucide="package-2" class="w-4 h-4 text-amber-600"></i>
+                <span class="text-sm font-bold text-amber-800">มีราคายกลังที่ตั้งไว้แล้ว — ใช้ราคานี้เมื่อลูกค้าซื้อยกลัง</span>
+            </div>
+            <div class="divide-y divide-amber-200/60">${rows}</div>
+        </div>`;
+    lucide.createIcons();
+}
+
 /* ===== STOCK BADGE ===== */
 function stockBadge(stockStr) {
     const v = parseFloat((stockStr == null ? '' : String(stockStr)).replace(/,/g, ''));
@@ -413,12 +458,16 @@ function renderCalc(product, qty) {
                     <p class="text-xs text-slate-400 mt-0.5">บาท</p>
                 </div>
             </div>
-            <div class="grid grid-cols-2 gap-4 text-center mt-4 pt-4 border-t border-blue-200">
+            <div class="grid grid-cols-3 gap-4 text-center mt-4 pt-4 border-t border-blue-200">
                 <div>
+                    <p class="text-xs text-slate-500 mb-1">ส่วนลดรวม</p>
+                    <p class="text-xl font-bold text-purple-600">${n2(c.discount * qty)} <span class="text-sm font-normal text-slate-400">บาท</span></p>
+                </div>
+                <div class="border-x border-blue-200">
                     <p class="text-xs text-slate-500 mb-1">กำไร/ชิ้น</p>
                     <p class="text-xl font-bold ${marginTextClass(c.marginPct)}">${n2(c.profitPerUnit)} <span class="text-sm font-semibold">(${n2(c.marginPct, 1)}%)</span></p>
                 </div>
-                <div class="border-l border-blue-200">
+                <div>
                     <p class="text-xs text-slate-500 mb-1">กำไรรวม</p>
                     <p class="text-xl font-bold ${marginTextClass(c.marginPct)}">${n2(c.totalProfit)} <span class="text-sm font-normal text-slate-400">บาท</span></p>
                 </div>
@@ -457,6 +506,7 @@ function selectProduct(product) {
         pRetailEl.innerHTML = `${n2(retail)} บาท <span class="${marginTextClass(retailMargin)} text-xs font-semibold ml-1">(กำไรปลีก ${n2(retailMargin, 1)}%)</span>`;
     }
 
+    renderCaseAlert(product);
     renderTiers(product, null);
     document.getElementById('qtyInput').value = '';
     document.getElementById('calcResult').innerHTML = '';
