@@ -30,11 +30,13 @@
 <div class="max-w-2xl mx-auto px-4 py-10">
 
     <!-- Header -->
-    <div class="flex items-center justify-between mb-8">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-8">
         <h1 class="text-2xl font-bold text-slate-800">เช็คราคาส่ง</h1>
         <div class="flex items-center gap-2 text-xs text-slate-400">
-            <span id="invStatus">กำลังโหลด...</span>
-            <button id="syncBtn" title="ซิงก์ข้อมูลสินค้า" class="p-1.5 rounded-md hover:bg-slate-200 hover:text-blue-600 transition-colors">
+            <span id="invStatus" role="status">กำลังตรวจสอบการเข้าสู่ระบบ...</span>
+            <button id="loginBtn" type="button" class="hidden px-3 py-1.5 rounded-md bg-blue-600 text-white">เข้าสู่ระบบด้วย Google</button>
+            <button id="logoutBtn" type="button" class="hidden px-3 py-1.5 rounded-md bg-white text-slate-700">ออกจากระบบ</button>
+            <button id="syncBtn" type="button" title="ซิงก์ข้อมูลสินค้า" aria-label="ซิงก์ข้อมูลสินค้า" class="hidden p-1.5 rounded-md hover:bg-slate-200 hover:text-blue-600 transition-colors disabled:opacity-50">
                 <i data-lucide="refresh-cw" class="w-4 h-4"></i>
             </button>
         </div>
@@ -47,6 +49,7 @@
             id="productSearch"
             type="text"
             autocomplete="off"
+            disabled
             placeholder="ค้นหาสินค้า... (ชื่อ / SKU / บาร์โค้ด)"
             class="w-full pl-12 pr-10 py-4 text-lg bg-white border-2 border-slate-200 rounded-xl shadow-sm focus:outline-none focus:border-blue-500 transition-colors"
         >
@@ -58,11 +61,11 @@
     <!-- No inventory warning -->
     <div id="noInvWarning" class="hidden mt-3 flex items-center gap-2 px-4 py-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-700">
         <i data-lucide="alert-triangle" class="w-4 h-4 flex-shrink-0"></i>
-        <span>ยังไม่มีข้อมูลสินค้า — <button onclick="syncInventory()" class="underline font-semibold hover:text-amber-800">ซิงก์ข้อมูลสินค้า</button></span>
+        <span id="inventoryWarningText"></span>
     </div>
 
     <!-- Empty state -->
-    <div id="emptyState" class="mt-20 text-center">
+    <div id="emptyState" class="hidden mt-20 text-center">
         <i data-lucide="package-search" class="w-14 h-14 mx-auto text-slate-200 mb-4"></i>
         <p class="text-slate-400">พิมพ์ชื่อสินค้าเพื่อดูราคาส่ง</p>
     </div>
@@ -119,11 +122,26 @@
 
 <div id="acPortal" class="ac-portal"></div>
 
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+<script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
 <script>
+const firebaseConfig = {
+    apiKey: "AIzaSyC011yT8CHkS_BQ_tua2rYfwW86cFc-4oI",
+    authDomain: "cost-calculator-app-ca65c.firebaseapp.com",
+    databaseURL: "https://cost-calculator-app-ca65c-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "cost-calculator-app-ca65c",
+    storageBucket: "cost-calculator-app-ca65c.appspot.com",
+    messagingSenderId: "992180494210",
+    appId: "1:992180494210:web:06f8619b8ddf1a6ef0b99b"
+};
+
+firebase.initializeApp(firebaseConfig);
+const auth = firebase.auth();
+const inventoryRef = firebase.database().ref('inventory/latest');
+
 /* ===== CONSTANTS ===== */
-const INV_KEY      = 'inventoryDataV1';
-const INV_SYNC_KEY = 'inventorySyncTimestamp';
-const INV_URL      = 'https://raw.githubusercontent.com/kjakkrid1992-tech/loyverse-export-public/main/data/loyverse-price-latest.csv';
+const INVENTORY_MAX_AGE = 24 * 60 * 60 * 1000;
 const TIERS = [
     { min_qty: 24, share_pct: 55 },
     { min_qty: 12, share_pct: 40 },
@@ -135,10 +153,18 @@ const MIN_MARGIN_PCT = 7;   // กำไรขั้นต่ำสำหรั�
 /* ===== STATE ===== */
 let INVENTORY = [];
 let selectedProduct = null;
+let inventoryUserId = null;
+let inventoryListener = null;
+let inventoryVersion = 0;
+let inventoryExportedAt = null;
+let inventoryAccessDenied = false;
 
 /* ===== UTILS ===== */
 const n2 = (num, fix = 2) => isNaN(+num) ? '-' : (+num).toLocaleString('th-TH', { minimumFractionDigits: fix, maximumFractionDigits: fix });
 const escReg = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeHtml = text => String(text).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[character]);
 
 /* ===== STATUS ===== */
 function setStatus(text, spinning = false) {
@@ -162,62 +188,184 @@ function parseCSV(text) {
     return rows.filter(r => r.some(c => (c||'').trim()));
 }
 
-/* ===== SYNC ===== */
-window.syncInventory = async function(silent = false) {
+/* ===== PRIVATE INVENTORY ===== */
+function setInventoryWarning(message = '') {
+    document.getElementById('inventoryWarningText').textContent = message;
+    document.getElementById('noInvWarning').classList.toggle('hidden', !message);
+}
+
+function clearProduct() {
+    selectedProduct = null;
+    searchEl.value = '';
+    qtyEl.value = '';
+    document.getElementById('clearSearchBtn').classList.add('hidden');
+    document.getElementById('clearQtyBtn').classList.add('hidden');
+    document.getElementById('resultCard').classList.add('hidden');
+    document.getElementById('emptyState').classList.toggle('hidden', !INVENTORY.length);
+    for (const id of ['pName', 'pMeta', 'stockBadge', 'pRetail', 'caseAlert', 'tiersBody', 'calcResult']) {
+        document.getElementById(id).textContent = '';
+    }
+    closeAC();
+}
+
+function clearInventory() {
+    INVENTORY = [];
+    inventoryExportedAt = null;
+    searchEl.disabled = true;
+    clearProduct();
+}
+
+function inventoryStatus() {
+    const date = inventoryExportedAt.toLocaleString('th-TH', {
+        dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Bangkok'
+    });
+    return INVENTORY.length.toLocaleString('th-TH') + ' รายการ • ส่งออก ' + date;
+}
+
+function applyInventory(snapshot) {
+    const data = snapshot.val();
+    if (!data) {
+        clearInventory();
+        setStatus('ยังไม่มีข้อมูลสินค้า');
+        setInventoryWarning('รอให้ระบบส่งออกไฟล์ Loyverse สำเร็จ');
+        return;
+    }
+
+    try {
+        const exportedAt = new Date(data.exportedAt);
+        if (typeof data.exportedAt !== 'string' || !Number.isFinite(exportedAt.getTime()) ||
+            typeof data.csv !== 'string') {
+            throw new Error('Invalid snapshot');
+        }
+        if (inventoryExportedAt && exportedAt < inventoryExportedAt) {
+            setStatus(inventoryStatus());
+            return;
+        }
+
+        const rows = parseCSV(data.csv);
+        if (!rows.length) throw new Error('Empty CSV');
+        const headers = rows[0].map(header => header.trim().toLowerCase());
+        const find = (...aliases) => {
+            for (const alias of aliases) {
+                const index = headers.findIndex(header => header === alias || header.startsWith(alias + ' ['));
+                if (index >= 0) return index;
+            }
+            return -1;
+        };
+        const column = {
+            name: find('item name', 'name'),
+            sku: find('sku', 'variant sku'),
+            barcode: find('barcode'),
+            cost: find('cost'),
+            price: find('price', 'retail price'),
+            stock: find('in stock', 'stock'),
+            includedSku: find('sku of included item', 'sku of included'),
+            includedQty: find('quantity of included item', 'quantity of included')
+        };
+        if (column.sku < 0 || column.name < 0 || column.cost < 0 || column.price < 0) {
+            throw new Error('Missing inventory columns');
+        }
+
+        const products = rows.slice(1).map(row => ({
+            name: (row[column.name] || '').trim(),
+            sku: (row[column.sku] || '').trim(),
+            barcode: (row[column.barcode] || '').trim(),
+            cost: (row[column.cost] || '').trim(),
+            retail_price: (row[column.price] || '').trim(),
+            stock: column.stock >= 0 ? (row[column.stock] || '').trim() : null,
+            includedSku: (row[column.includedSku] || '').trim(),
+            includedQty: (row[column.includedQty] || '').trim()
+        })).filter(product => product.name || product.sku || product.barcode);
+        if (!products.length) throw new Error('No inventory products');
+
+        const previous = selectedProduct;
+        INVENTORY = products;
+        inventoryExportedAt = exportedAt;
+        searchEl.disabled = false;
+        closeAC();
+
+        if (previous) {
+            const key = previous.sku ? 'sku' : previous.barcode ? 'barcode' : 'name';
+            const product = INVENTORY.find(item => item[key] === previous[key]);
+            if (product) {
+                selectProduct(product, { keepQuantity: true });
+            } else {
+                clearProduct();
+            }
+        } else {
+            document.getElementById('emptyState').classList.remove('hidden');
+        }
+
+        setStatus(inventoryStatus());
+        setInventoryWarning(Date.now() - exportedAt.getTime() > INVENTORY_MAX_AGE
+            ? 'ข้อมูลนี้ส่งออกเกิน 24 ชั่วโมงแล้ว กรุณาตรวจสอบก่อนเสนอราคา' : '');
+    } catch {
+        setStatus(inventoryExportedAt ? inventoryStatus() : 'เปิดข้อมูลสินค้าไม่สำเร็จ');
+        setInventoryWarning('ไฟล์สินค้าไม่สมบูรณ์ กรุณาตรวจสอบรอบส่งออกล่าสุด');
+    }
+}
+
+function stopInventoryListener() {
+    if (!inventoryListener) return;
+    inventoryRef.off('value', inventoryListener);
+    inventoryListener = null;
+}
+
+function handleInventoryError(error) {
+    if (/permission[_ -]denied/i.test([error.code, error.message].join(' '))) {
+        inventoryAccessDenied = true;
+        stopInventoryListener();
+        clearInventory();
+        setStatus('บัญชีนี้ไม่มีสิทธิ์อ่านสต็อก');
+        setInventoryWarning('ใช้บัญชี Google ที่ได้รับสิทธิ์เพื่อเปิดข้อมูลสินค้า');
+        return;
+    }
+    setStatus(inventoryExportedAt ? inventoryStatus() : 'ซิงก์ข้อมูลไม่สำเร็จ');
+    setInventoryWarning('เชื่อมต่อข้อมูลสินค้าไม่ได้ กรุณาลองซิงก์อีกครั้ง');
+}
+
+function listenForInventory() {
+    const userId = inventoryUserId;
+    const listener = snapshot => {
+        if (inventoryListener !== listener || auth.currentUser?.uid !== userId) return;
+        inventoryVersion++;
+        applyInventory(snapshot);
+    };
+    inventoryListener = listener;
+    setStatus('กำลังซิงก์...', true);
+    inventoryRef.on('value', listener, error => {
+        if (inventoryListener === listener && auth.currentUser?.uid === userId) handleInventoryError(error);
+    });
+}
+
+async function refreshInventory() {
+    const userId = inventoryUserId;
+    if (!userId || auth.currentUser?.uid !== userId) return;
+    if (inventoryAccessDenied) {
+        window.location.reload();
+        return;
+    }
+    if (!inventoryListener) {
+        listenForInventory();
+        return;
+    }
+
+    const listener = inventoryListener;
+    const startVersion = inventoryVersion;
+    const syncButton = document.getElementById('syncBtn');
+    syncButton.disabled = true;
     setStatus('กำลังซิงก์...', true);
     try {
-        const resp = await fetch(INV_URL, { cache: 'no-store' });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const rows = parseCSV(await resp.text());
-        if (!rows.length) throw new Error('ไฟล์ว่าง');
-
-        const hdrs = rows[0].map(h => (h||'').trim().toLowerCase());
-        const fi = (...cs) => { for (const c of cs) { const idx = hdrs.findIndex(h => h.includes(c)); if (idx > -1) return idx; } return -1; };
-        const ix = { name: fi('item name','name'), sku: fi('sku','variant sku'), barcode: fi('barcode'), cost: fi('cost'), price: fi('price','retail price'), stock: fi('in stock','stock'), incSku: fi('sku of included'), incQty: fi('quantity of included') };
-
-        INVENTORY = rows.slice(1).map(r => ({
-            name:         ix.name    > -1 ? (r[ix.name]   ||'').trim() : '',
-            sku:          ix.sku     > -1 ? (r[ix.sku]    ||'').trim() : '',
-            barcode:      ix.barcode > -1 ? (r[ix.barcode]||'').trim() : '',
-            cost:         ix.cost    > -1 ? (r[ix.cost]   ||'').trim() : '',
-            retail_price: ix.price   > -1 ? (r[ix.price]  ||'').trim() : '',
-            stock:        ix.stock   > -1 ? (r[ix.stock]  ||'').trim() : null,
-            includedSku:  ix.incSku  > -1 ? (r[ix.incSku] ||'').trim() : '',
-            includedQty:  ix.incQty  > -1 ? (r[ix.incQty] ||'').trim() : ''
-        })).filter(p => p.name || p.sku || p.barcode);
-
-        try { localStorage.setItem(INV_KEY, JSON.stringify(INVENTORY)); } catch {}
-        const ts = new Date().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
-        localStorage.setItem(INV_SYNC_KEY, ts);
-        setStatus(`${INVENTORY.length.toLocaleString('th-TH')} รายการ • ${ts}`);
-        document.getElementById('noInvWarning').classList.add('hidden');
-        if (!silent) alert('ซิงก์ข้อมูลสำเร็จ');
-    } catch(e) {
-        console.error('Sync error:', e);
-        setStatus('ซิงก์ไม่สำเร็จ');
-        if (!silent) alert('ซิงก์ไม่สำเร็จ: ' + e.message);
-    }
-};
-
-/* ===== LOAD FROM CACHE ===== */
-(function init() {
-    try {
-        const raw = localStorage.getItem(INV_KEY);
-        if (raw) {
-            const arr = JSON.parse(raw);
-            if (Array.isArray(arr) && arr.length) {
-                INVENTORY = arr;
-                const ts = localStorage.getItem(INV_SYNC_KEY) || '';
-                setStatus(`${INVENTORY.length.toLocaleString('th-TH')} รายการ${ts ? ' • ' + ts : ''}`);
-                syncInventory(true);
-                return;
-            }
+        const snapshot = await inventoryRef.get();
+        if (inventoryListener === listener && auth.currentUser?.uid === userId && inventoryVersion === startVersion) {
+            applyInventory(snapshot);
         }
-    } catch {}
-    document.getElementById('noInvWarning').classList.remove('hidden');
-    setStatus('ยังไม่มีข้อมูล');
-    syncInventory(true);
-})();
+    } catch (error) {
+        if (inventoryListener === listener && auth.currentUser?.uid === userId) handleInventoryError(error);
+    } finally {
+        syncButton.disabled = false;
+    }
+}
 
 /* ===== SEARCH ===== */
 function searchInv(q) {
@@ -246,13 +394,15 @@ function openAC(input, items, query) {
     const box = document.createElement('div');
     box.className = 'ac-list';
     Object.assign(box.style, { position:'fixed', left:r.left+'px', top:(r.bottom+4)+'px', width:r.width+'px' });
-    const hl = t => t.replace(new RegExp(escReg(query), 'ig'), m => `<span class="hl">${m}</span>`);
+    const highlight = new RegExp('(' + escReg(query) + ')', 'ig');
+    const hl = title => title.split(highlight).map((part, index) => index % 2
+        ? `<span class="hl">${escapeHtml(part)}</span>` : escapeHtml(part)).join('');
     box.innerHTML = !items.length
         ? '<div class="ac-empty">ไม่พบสินค้า</div>'
         : items.map((p, i) => {
             const title = p.name || p.sku || p.barcode || '';
             const sub = [p.sku && `SKU: ${p.sku}`, p.barcode && `บาร์โค้ด: ${p.barcode}`].filter(Boolean).join('  •  ');
-            return `<div class="ac-item" data-i="${i}"><div class="ac-title">${hl(title)}</div>${sub ? `<div class="ac-sub">${sub}</div>` : ''}</div>`;
+        return `<div class="ac-item" data-i="${i}"><div class="ac-title">${hl(title)}</div>${sub ? `<div class="ac-sub">${escapeHtml(sub)}</div>` : ''}</div>`;
           }).join('');
     AC.portal.innerHTML = ''; AC.portal.appendChild(box);
     box.querySelectorAll('.ac-item').forEach((el, i) => el.addEventListener('mousedown', e => { e.preventDefault(); selectProduct(items[i]); }));
@@ -344,7 +494,7 @@ function renderCaseAlert(product) {
 
     const rows = cases.map(c => `
         <div class="flex items-center justify-between py-1.5">
-            <span class="text-sm text-amber-900">${c.name}</span>
+            <span class="text-sm text-amber-900">${escapeHtml(c.name)}</span>
             <span class="text-sm text-amber-900 text-right whitespace-nowrap ml-3">
                 <strong>${n2(c.price)}</strong> บาท
                 ${c.perUnit !== null ? `<span class="text-amber-700">(${n2(c.perUnit)}/ชิ้น)</span>` : ''}
@@ -481,7 +631,7 @@ function renderCalc(product, qty) {
 }
 
 /* ===== SELECT PRODUCT ===== */
-function selectProduct(product) {
+function selectProduct(product, { keepQuantity = false } = {}) {
     selectedProduct = product;
     closeAC();
 
@@ -507,15 +657,16 @@ function selectProduct(product) {
     }
 
     renderCaseAlert(product);
-    renderTiers(product, null);
-    document.getElementById('qtyInput').value = '';
-    document.getElementById('calcResult').innerHTML = '';
-    document.getElementById('clearQtyBtn').classList.add('hidden');
+    if (!keepQuantity) qtyEl.value = '';
+    const quantity = Number.parseInt(qtyEl.value, 10) || 0;
+    renderTiers(product, quantity > 0 ? quantity : null);
+    renderCalc(product, quantity);
+    document.getElementById('clearQtyBtn').classList.toggle('hidden', !qtyEl.value);
 
     document.getElementById('emptyState').classList.add('hidden');
     document.getElementById('resultCard').classList.remove('hidden');
 
-    setTimeout(() => document.getElementById('qtyInput').focus(), 50);
+    if (!keepQuantity) setTimeout(() => { if (selectedProduct === product) qtyEl.focus(); }, 50);
     lucide.createIcons();
 }
 
@@ -546,12 +697,7 @@ searchEl.addEventListener('keydown', e => {
 searchEl.addEventListener('blur', () => setTimeout(closeAC, 150));
 
 document.getElementById('clearSearchBtn').addEventListener('click', () => {
-    searchEl.value = '';
-    document.getElementById('clearSearchBtn').classList.add('hidden');
-    selectedProduct = null;
-    document.getElementById('resultCard').classList.add('hidden');
-    document.getElementById('emptyState').classList.remove('hidden');
-    closeAC();
+    clearProduct();
     searchEl.focus();
 });
 
@@ -574,7 +720,56 @@ document.getElementById('clearQtyBtn').addEventListener('click', () => {
     qtyEl.focus();
 });
 
-document.getElementById('syncBtn').addEventListener('click', () => syncInventory(false));
+const loginButton = document.getElementById('loginBtn');
+const logoutButton = document.getElementById('logoutBtn');
+const syncButton = document.getElementById('syncBtn');
+
+loginButton.addEventListener('click', async () => {
+    loginButton.disabled = true;
+    try {
+        await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+    } catch {
+        setStatus('เข้าสู่ระบบไม่สำเร็จ กรุณาลองอีกครั้ง');
+    } finally {
+        loginButton.disabled = false;
+    }
+});
+
+logoutButton.addEventListener('click', async () => {
+    logoutButton.disabled = true;
+    try {
+        await auth.signOut();
+    } catch {
+        setStatus('ออกจากระบบไม่สำเร็จ กรุณาลองอีกครั้ง');
+    } finally {
+        logoutButton.disabled = false;
+    }
+});
+syncButton.addEventListener('click', refreshInventory);
+
+auth.onAuthStateChanged(user => {
+    const previousUserId = inventoryUserId;
+    inventoryUserId = user?.uid || null;
+    stopInventoryListener();
+    clearInventory();
+    setInventoryWarning('');
+
+    // A full page load discards the database SDK's memory cache before another account reads it.
+    if (previousUserId && previousUserId !== inventoryUserId) {
+        window.location.reload();
+        return;
+    }
+
+    loginButton.classList.toggle('hidden', Boolean(user));
+    logoutButton.classList.toggle('hidden', !user);
+    syncButton.classList.toggle('hidden', !user);
+
+    if (user) {
+        listenForInventory();
+    } else {
+        setStatus('เข้าสู่ระบบเพื่ออ่านข้อมูลสินค้า');
+    }
+});
 
 lucide.createIcons();
 </script>
