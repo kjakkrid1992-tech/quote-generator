@@ -1,0 +1,48 @@
+{
+  "wholesaleOffers": {
+    "$uid": {
+      ".read": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'google.com' && root.child('inventory/readers').child($uid).val() === true",
+      ".indexOn": ["createdAt"],
+      "$offerId": {
+        ".write": "auth != null && auth.uid === $uid && auth.token.firebase.sign_in_provider === 'google.com' && root.child('inventory/readers').child($uid).val() === true && $offerId.matches(/^[A-Za-z0-9_-]{20}$/) && !data.exists() && newData.exists()",
+        ".validate": "newData.getPriority() === null && newData.hasChildren(['customer', 'createdAt', 'items'])",
+        "customer": {
+          ".validate": "newData.getPriority() === null && newData.isString() && newData.val().length <= 160"
+        },
+        "createdAt": {
+          ".validate": "newData.getPriority() === null && newData.val() === now"
+        },
+        "items": {
+          ".validate": "newData.getPriority() === null && newData.hasChild('0')",
+          "$index": {
+            ".validate": "newData.getPriority() === null && $index.matches(/^([0-9]|[1-9][0-9])$/) && newData.hasChildren(['sku', 'name', 'barcode', 'quantity', 'retailUnitSatang', 'wholesaleUnitSatang'])",
+            "sku": {
+              ".validate": "newData.getPriority() === null && newData.isString() && newData.val().length <= 160"
+            },
+            "name": {
+              ".validate": "newData.getPriority() === null && newData.isString() && newData.val().length > 0 && newData.val().length <= 500"
+            },
+            "barcode": {
+              ".validate": "newData.getPriority() === null && newData.isString() && newData.val().length <= 160"
+            },
+            "quantity": {
+              ".validate": "newData.getPriority() === null && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 1000000"
+            },
+            "retailUnitSatang": {
+              ".validate": "newData.getPriority() === null && newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 10000000000"
+            },
+            "wholesaleUnitSatang": {
+              ".validate": "newData.getPriority() === null && newData.isNumber() && newData.val() % 1 === 0 && newData.val() > 0 && newData.val() <= 10000000000 && newData.val() <= newData.parent().child('retailUnitSatang').val()"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}
