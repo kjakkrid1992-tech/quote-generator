@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>เช็คราคาส่ง</title>
+    <title>ตอบราคาส่ง</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -27,11 +27,11 @@
 </head>
 <body class="bg-slate-100 min-h-screen">
 
-<div class="max-w-2xl mx-auto px-4 py-10">
+<main class="max-w-2xl mx-auto px-4 py-6 sm:py-10">
 
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-3 mb-8">
-        <h1 class="text-2xl font-bold text-slate-800">เช็คราคาส่ง</h1>
+        <h1 class="text-2xl font-bold text-slate-800">ตอบราคาส่ง</h1>
         <div class="flex items-center gap-2 text-xs text-slate-400">
             <span id="invStatus" role="status">กำลังตรวจสอบการเข้าสู่ระบบ...</span>
             <button id="loginBtn" type="button" class="hidden px-3 py-1.5 rounded-md bg-blue-600 text-white">เข้าสู่ระบบด้วย Google</button>
@@ -42,6 +42,13 @@
         </div>
     </div>
 
+    <p id="offerStorageError" class="hidden mb-4 p-3 rounded-lg bg-amber-50 text-sm text-amber-900" role="alert"></p>
+    <nav id="offerNav" class="hidden mb-5 flex gap-2" aria-label="ตอบราคาส่ง">
+        <button id="offerQuoteTab" type="button" aria-pressed="true" class="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 aria-pressed:bg-blue-100">ค้นสินค้า</button>
+        <button id="offerHistoryTab" type="button" aria-pressed="false" class="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 aria-pressed:bg-blue-100">ประวัติราคาที่เสนอ</button>
+    </nav>
+
+    <section id="offerBuild" aria-label="ค้นสินค้า">
     <!-- Search Box -->
     <div class="relative">
         <i data-lucide="search" class="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 pointer-events-none"></i>
@@ -50,6 +57,7 @@
             type="text"
             autocomplete="off"
             disabled
+            aria-label="ค้นหาสินค้า"
             placeholder="ค้นหาสินค้า... (ชื่อ / SKU / บาร์โค้ด)"
             class="w-full pl-12 pr-10 py-4 text-lg bg-white border-2 border-slate-200 rounded-xl shadow-sm focus:outline-none focus:border-blue-500 transition-colors"
         >
@@ -106,6 +114,10 @@
                     id="qtyInput"
                     type="number"
                     min="1"
+                    max="1000000"
+                    step="1"
+                    inputmode="numeric"
+                    aria-label="จำนวนสินค้าเป็นชิ้น"
                     placeholder="0"
                     class="w-32 px-3 py-3 text-xl text-center border-2 border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 transition-colors"
                 >
@@ -115,16 +127,85 @@
                 </button>
             </div>
             <div id="calcResult" class="mt-4"></div>
+            <aside id="offerPrevious" class="hidden mt-3 rounded-lg border border-blue-100 bg-blue-50 p-3 text-sm">
+                <h3 class="font-semibold text-slate-800">ราคาที่เคยเสนอสำหรับจำนวนนี้</h3>
+                <p id="offerPreviousPrice" class="mt-1 font-semibold text-slate-800"></p>
+                <p id="offerPreviousMeta" class="break-words text-slate-600"></p>
+                <button id="offerPreviousBtn" type="button" class="mt-2 rounded-lg border border-blue-200 px-3 py-2 font-semibold text-blue-800 hover:bg-blue-100">เปิดราคาเดิม</button>
+            </aside>
+            <button id="offerAddBtn" type="button" class="hidden mt-3 w-full rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-50">เพิ่มเพื่อเสนอหลายสินค้า</button>
         </div>
 
     </div>
-</div>
+
+    <section id="offerDraft" class="hidden mt-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5" aria-labelledby="offerDraftTitle">
+        <h2 id="offerDraftTitle" class="font-semibold text-slate-800">คำตอบราคาส่ง</h2>
+        <ul id="offerDraftItems" class="divide-y divide-slate-100"></ul>
+        <p id="offerDraftTotal" class="hidden pb-3 text-right font-semibold text-slate-800"></p>
+        <p id="offerDraftPending" class="text-sm text-amber-800" role="status"></p>
+        <label for="offerCustomer" class="mt-3 block text-sm font-medium text-slate-700">ชื่อลูกค้า <span class="font-normal text-slate-500">(ไม่บังคับ ใช้ค้นในประวัติ)</span></label>
+        <input id="offerCustomer" type="text" maxlength="160" autocomplete="off" class="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2">
+        <button id="offerSaveBtn" type="button" class="mt-3 w-full rounded-lg bg-blue-700 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50">บันทึกและคัดลอกคำตอบ</button>
+        <p id="offerDraftStatus" class="mt-2 text-sm text-slate-600" role="status"></p>
+    </section>
+    </section>
+
+    <section id="offerHistory" class="hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5" aria-labelledby="offerHistoryTitle">
+        <h2 id="offerHistoryTitle" class="text-lg font-semibold text-slate-800">ประวัติราคาที่เสนอ</h2>
+        <div class="mt-3 grid gap-2 sm:grid-cols-2">
+            <input id="offerHistorySearch" type="search" aria-label="ค้นด้วย SKU ชื่อสินค้า หรือชื่อลูกค้า" placeholder="SKU ชื่อสินค้า หรือลูกค้า" autocomplete="off" class="rounded-lg border border-slate-200 px-3 py-2">
+            <input id="offerHistoryQty" type="number" min="1" max="1000000" step="1" inputmode="numeric" aria-label="กรองตามจำนวนสินค้า" placeholder="จำนวนชิ้น" class="rounded-lg border border-slate-200 px-3 py-2">
+        </div>
+        <p id="offerHistoryStatus" class="mt-3 text-sm text-slate-600" role="status"></p>
+        <button id="offerHistoryRetry" type="button" class="hidden mt-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">โหลดอีกครั้ง</button>
+        <ul id="offerHistoryList" class="mt-2 divide-y divide-slate-100"></ul>
+    </section>
+</main>
+
+<dialog id="offerDetail" class="w-[min(96vw,40rem)] max-h-[90vh] overflow-y-auto rounded-xl p-0 shadow-xl backdrop:bg-slate-900/50" aria-labelledby="offerDetailTitle">
+    <div class="space-y-4 p-4 sm:p-5">
+        <div class="flex items-start justify-between gap-3">
+            <div>
+                <h2 id="offerDetailTitle" class="text-lg font-semibold text-slate-800">ราคาที่เสนอ</h2>
+                <p id="offerDetailMeta" class="text-sm text-slate-600"></p>
+            </div>
+            <form method="dialog"><button class="rounded-lg border border-slate-200 px-3 py-2 text-sm">ปิด</button></form>
+        </div>
+        <textarea id="offerDetailText" readonly rows="6" aria-label="ข้อความสำหรับลูกค้า" class="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm"></textarea>
+        <div class="flex flex-wrap gap-2">
+            <button id="offerDetailCopy" type="button" class="rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white">คัดลอกคำตอบ</button>
+            <button id="offerPosBtn" type="button" aria-expanded="false" aria-controls="offerPos" class="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800">เตรียมขายใน Loyverse</button>
+        </div>
+        <p id="offerDetailStatus" class="text-sm text-slate-600" role="status"></p>
+        <section id="offerPos" class="hidden space-y-3 rounded-lg border border-slate-200 p-3" aria-labelledby="offerPosTitle">
+            <h3 id="offerPosTitle" class="font-semibold text-slate-800">เตรียมขายใน Loyverse</h3>
+            <ul id="offerPosItems" class="divide-y divide-slate-100"></ul>
+            <dl class="grid grid-cols-2 gap-1 text-sm text-slate-700">
+                <dt>ยอดก่อนลดตอนเสนอ</dt><dd id="offerPosBase" class="text-right"></dd>
+                <dt>ยอดที่ตกลง</dt><dd id="offerPosTotal" class="text-right font-semibold"></dd>
+                <dt>ส่วนลดรวม (บาท)</dt><dd id="offerPosDiscount" class="text-right font-semibold"></dd>
+            </dl>
+            <p class="text-sm text-slate-600">ใส่ส่วนลดเป็นจำนวนเงินที่ท้ายบิล แล้วเช็กว่ายอดสุทธิตรงกับยอดที่ตกลง</p>
+            <form id="offerPosForm" class="space-y-2">
+                <label for="offerPosSubtotal" class="block text-sm font-medium text-slate-700">ยอดใน Loyverse ก่อนลด (กรอกเมื่อยอดต่าง)</label>
+                <div class="flex flex-wrap gap-2">
+                    <input id="offerPosSubtotal" type="text" inputmode="decimal" maxlength="22" placeholder="0.00" class="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2">
+                    <button type="submit" class="rounded-lg border border-blue-200 px-3 py-2 text-sm font-semibold text-blue-800">คำนวณส่วนลด</button>
+                </div>
+            </form>
+            <p id="offerPosStatus" class="text-sm text-slate-700" role="status"></p>
+        </section>
+    </div>
+</dialog>
 
 <div id="acPortal" class="ac-portal"></div>
 
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+<script src="wholesale-pricing.js"></script>
+<script src="wholesale-history.js"></script>
+<script src="wholesale-offers-ui.js"></script>
 <script>
 const firebaseConfig = {
     apiKey: "AIzaSyC011yT8CHkS_BQ_tua2rYfwW86cFc-4oI",
@@ -138,17 +219,12 @@ const firebaseConfig = {
 
 firebase.initializeApp(firebaseConfig);
 const auth = firebase.auth();
-const inventoryRef = firebase.database().ref('inventory/latest');
+const database = firebase.database();
+const inventoryRef = database.ref('inventory/latest');
 
 /* ===== CONSTANTS ===== */
 const INVENTORY_MAX_AGE = 24 * 60 * 60 * 1000;
-const TIERS = [
-    { min_qty: 24, share_pct: 55 },
-    { min_qty: 12, share_pct: 40 },
-    { min_qty: 6,  share_pct: 25 }
-].sort((a, b) => b.min_qty - a.min_qty);
-const MIN_ORDER_MULT = 8;
-const MIN_MARGIN_PCT = 7;   // กำไรขั้นต่ำสำหรับราคาส่ง (% บนราคาขาย)
+const { TIERS, MIN_MARGIN_PCT, priceForTier, calcPrice } = WholesalePricing;
 
 /* ===== STATE ===== */
 let INVENTORY = [];
@@ -196,6 +272,7 @@ function setInventoryWarning(message = '') {
 
 function clearProduct() {
     selectedProduct = null;
+    offers.setCandidate(null);
     searchEl.value = '';
     qtyEl.value = '';
     document.getElementById('clearSearchBtn').classList.add('hidden');
@@ -316,6 +393,7 @@ function handleInventoryError(error) {
         inventoryAccessDenied = true;
         stopInventoryListener();
         clearInventory();
+        offers.setUser(null);
         setStatus('บัญชีนี้ไม่มีสิทธิ์อ่านสต็อก');
         setInventoryWarning('ใช้บัญชี Google ที่ได้รับสิทธิ์เพื่อเปิดข้อมูลสินค้า');
         return;
@@ -417,53 +495,7 @@ function shiftAC(n) {
     els[AC.active].scrollIntoView({ block: 'nearest' });
 }
 
-/* ===== PRICE CALC ===== */
-// ราคาส่งสำหรับ tier หนึ่ง โดยแบ่งกำไรตาม share_pct
-// แต่ "ลดส่วนลดอัตโนมัติ" เพื่อไม่ให้กำไรต่ำกว่าขั้นต่ำ (MIN_MARGIN_PCT บนราคาขาย)
-function priceForTier(retail, cost, sharePct) {
-    const profit = retail - cost;
-    // ราคาที่ทำให้กำไรพอดี MIN_MARGIN_PCT บนราคาขาย: (price - cost)/price = m  ->  price = cost/(1-m)
-    const floorPrice = cost / (1 - MIN_MARGIN_PCT / 100);
-    const rawWsPrice = retail - profit * (sharePct / 100);
-
-    let wsPrice = Math.max(rawWsPrice, floorPrice);   // ไม่ให้ต่ำกว่าราคาที่กำไรขั้นต่ำ
-    const capped = floorPrice > rawWsPrice + 1e-9;     // floor ดันราคาขึ้น = ส่วนลดถูกจำกัด
-
-    let retailBelowFloor = false;
-    if (wsPrice > retail) { wsPrice = retail; retailBelowFloor = true; } // แม้ราคาปลีกก็ยังกำไรต่ำกว่าเกณฑ์
-
-    const discount  = retail - wsPrice;
-    const marginPct = wsPrice > 0 ? (wsPrice - cost) / wsPrice * 100 : 0;
-    return { wsPrice, discount, marginPct, capped, retailBelowFloor };
-}
-
-function calcPrice(product, qty) {
-    const retail = parseFloat(product.retail_price);
-    const cost   = parseFloat(product.cost);
-    const stockRaw = (product.stock == null) ? '' : String(product.stock).replace(/,/g, '');
-    const stock = stockRaw === '' ? null : (isNaN(+stockRaw) ? null : +stockRaw);
-
-    if (isNaN(retail)) return { status: 'no_retail', stock };
-    if (isNaN(cost))   return { status: 'no_cost',   stock, retail };
-    const profit = retail - cost;
-    if (profit <= 0)   return { status: 'no_profit',  stock, retail, cost };
-
-    const tier = TIERS.find(t => qty >= t.min_qty) || null;
-    if (!tier) return { status: 'below_min', stock, retail, cost, minQty: TIERS[TIERS.length - 1].min_qty };
-
-    const p = priceForTier(retail, cost, tier.share_pct);
-    const total          = qty * p.wsPrice;
-    const profitPerUnit  = p.wsPrice - cost;
-    const totalProfit    = profitPerUnit * qty;
-    const minOrder = cost * MIN_ORDER_MULT;
-    return {
-        status: total >= minOrder ? 'success' : 'min_order_not_met',
-        stock, retail, cost, tier, total, minOrder,
-        wsPrice: p.wsPrice, discount: p.discount, marginPct: p.marginPct,
-        capped: p.capped, retailBelowFloor: p.retailBelowFloor,
-        profitPerUnit, totalProfit
-    };
-}
+/* ===== PRICE DISPLAY ===== */
 
 // สีตาม % กำไร เทียบกับเกณฑ์ขั้นต่ำ
 function marginTextClass(pct) {
@@ -525,10 +557,9 @@ function stockBadge(stockStr) {
 /* ===== RENDER TIERS ===== */
 function renderTiers(product, activeQty) {
     const tiersEl = document.getElementById('tiersBody');
-    const retail = parseFloat(product.retail_price);
-    const cost   = parseFloat(product.cost);
+    const { retail, cost } = calcPrice(product, TIERS[0].min_qty);
 
-    if (isNaN(retail) || isNaN(cost) || cost >= retail) {
+    if (retail === undefined || cost === undefined || cost >= retail) {
         tiersEl.innerHTML = `<div class="px-5 py-4 text-sm text-slate-400">ไม่สามารถคำนวณราคาส่งได้</div>`;
         return;
     }
@@ -567,8 +598,17 @@ function renderTiers(product, activeQty) {
 /* ===== RENDER CALC RESULT ===== */
 function renderCalc(product, qty) {
     const el = document.getElementById('calcResult');
-    if (!qty || qty <= 0) { el.innerHTML = ''; return; }
+    if (!qty) {
+        offers.setCandidate(null);
+        el.textContent = '';
+        return;
+    }
     const c = calcPrice(product, qty);
+    const line = offers.setCandidate(product, qty, c);
+    if (c.status === 'invalid_quantity') {
+        el.textContent = 'กรุณากรอกจำนวนเต็มระหว่าง 1 ถึง 1,000,000 ชิ้น';
+        return;
+    }
 
     if (c.status === 'no_retail' || c.status === 'no_cost') {
         el.innerHTML = `<div class="text-sm text-slate-400 bg-slate-50 rounded-lg p-4">ไม่มีข้อมูลราคาเพียงพอสำหรับการคำนวณ</div>`;
@@ -589,6 +629,7 @@ function renderCalc(product, qty) {
 
     const overStock   = c.stock !== null && qty > c.stock;
     const belowMinOrd = c.status === 'min_order_not_met';
+    const discount = (c.retailUnitSatang - c.wholesaleUnitSatang) * qty / 100;
     el.innerHTML = `
         <div class="bg-blue-50 border border-blue-200 rounded-xl p-5">
             <div class="grid grid-cols-3 gap-4 text-center">
@@ -611,7 +652,7 @@ function renderCalc(product, qty) {
             <div class="grid grid-cols-3 gap-4 text-center mt-4 pt-4 border-t border-blue-200">
                 <div>
                     <p class="text-xs text-slate-500 mb-1">ส่วนลดรวม</p>
-                    <p class="text-xl font-bold text-purple-600">${n2(c.discount * qty)} <span class="text-sm font-normal text-slate-400">บาท</span></p>
+                    <p class="text-xl font-bold text-purple-600">${n2(discount)} <span class="text-sm font-normal text-slate-400">บาท</span></p>
                 </div>
                 <div class="border-x border-blue-200">
                     <p class="text-xs text-slate-500 mb-1">กำไร/ชิ้น</p>
@@ -627,6 +668,12 @@ function renderCalc(product, qty) {
             ${overStock          ? `<p class="mt-2 text-center text-xs text-orange-600 flex items-center justify-center gap-1"><i data-lucide="alert-triangle" class="w-3.5 h-3.5"></i> สต๊อกมีเพียง ${c.stock} ชิ้น — เกินสต๊อก</p>` : ''}
             ${belowMinOrd        ? `<p class="mt-2 text-center text-xs text-amber-600 flex items-center justify-center gap-1"><i data-lucide="info" class="w-3.5 h-3.5"></i> ยอดรวมไม่ถึงขั้นต่ำสำหรับราคาส่ง (ขั้นต่ำ ${n2(c.minOrder)} บาท)</p>` : ''}
         </div>`;
+    if (!line) {
+        const warning = document.createElement('p');
+        warning.className = 'mt-2 text-sm text-amber-800';
+        warning.textContent = 'ข้อมูลสินค้าไม่ครบสำหรับบันทึกคำตอบ';
+        el.append(warning);
+    }
     lucide.createIcons();
 }
 
@@ -644,12 +691,11 @@ function selectProduct(product, { keepQuantity = false } = {}) {
     document.getElementById('pMeta').textContent = meta;
     document.getElementById('stockBadge').innerHTML = stockBadge(product.stock);
 
-    const retail = parseFloat(product.retail_price);
-    const cost   = parseFloat(product.cost);
+    const { retail, cost } = calcPrice(product, TIERS[0].min_qty);
     const pRetailEl = document.getElementById('pRetail');
-    if (isNaN(retail)) {
+    if (retail === undefined) {
         pRetailEl.textContent = '-';
-    } else if (isNaN(cost) || retail <= 0) {
+    } else if (cost === undefined || retail <= 0) {
         pRetailEl.textContent = `${n2(retail)} บาท`;
     } else {
         const retailMargin = (retail - cost) / retail * 100;
@@ -658,9 +704,7 @@ function selectProduct(product, { keepQuantity = false } = {}) {
 
     renderCaseAlert(product);
     if (!keepQuantity) qtyEl.value = '';
-    const quantity = Number.parseInt(qtyEl.value, 10) || 0;
-    renderTiers(product, quantity > 0 ? quantity : null);
-    renderCalc(product, quantity);
+    renderQuantity(product);
     document.getElementById('clearQtyBtn').classList.toggle('hidden', !qtyEl.value);
 
     document.getElementById('emptyState').classList.add('hidden');
@@ -673,12 +717,27 @@ function selectProduct(product, { keepQuantity = false } = {}) {
 /* ===== EVENT LISTENERS ===== */
 const searchEl = document.getElementById('productSearch');
 const qtyEl    = document.getElementById('qtyInput');
+const offers = WholesaleOffers.create({
+    database,
+    clearSelectedProduct(focusSearch) {
+        clearProduct();
+        if (focusSearch) searchEl.focus();
+    }
+});
+
+function renderQuantity(product) {
+    const quantity = Number(qtyEl.value);
+    const valid = Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 1_000_000;
+    renderTiers(product, valid ? quantity : null);
+    renderCalc(product, qtyEl.value === '' ? 0 : quantity || -1);
+}
 
 searchEl.addEventListener('input', () => {
     const q = searchEl.value;
     document.getElementById('clearSearchBtn').classList.toggle('hidden', !q);
     if (selectedProduct) {
         selectedProduct = null;
+        offers.setCandidate(null);
         document.getElementById('resultCard').classList.add('hidden');
         document.getElementById('emptyState').classList.remove('hidden');
     }
@@ -703,10 +762,7 @@ document.getElementById('clearSearchBtn').addEventListener('click', () => {
 
 qtyEl.addEventListener('input', () => {
     if (!selectedProduct) return;
-    const qty = parseInt(qtyEl.value, 10);
-    const valid = !isNaN(qty) && qty > 0 ? qty : null;
-    renderTiers(selectedProduct, valid);
-    renderCalc(selectedProduct, valid || 0);
+    renderQuantity(selectedProduct);
     document.getElementById('clearQtyBtn').classList.toggle('hidden', !qtyEl.value);
 });
 
@@ -714,8 +770,7 @@ document.getElementById('clearQtyBtn').addEventListener('click', () => {
     qtyEl.value = '';
     document.getElementById('clearQtyBtn').classList.add('hidden');
     if (selectedProduct) {
-        renderTiers(selectedProduct, null);
-        document.getElementById('calcResult').innerHTML = '';
+        renderQuantity(selectedProduct);
     }
     qtyEl.focus();
 });
@@ -751,6 +806,7 @@ auth.onAuthStateChanged(user => {
     const previousUserId = inventoryUserId;
     inventoryUserId = user?.uid || null;
     stopInventoryListener();
+    offers.setUser(null);
     clearInventory();
     setInventoryWarning('');
 
@@ -765,6 +821,7 @@ auth.onAuthStateChanged(user => {
     syncButton.classList.toggle('hidden', !user);
 
     if (user) {
+        offers.setUser(inventoryUserId);
         listenForInventory();
     } else {
         setStatus('เข้าสู่ระบบเพื่ออ่านข้อมูลสินค้า');
@@ -775,3 +832,4 @@ lucide.createIcons();
 </script>
 </body>
 </html>
+
