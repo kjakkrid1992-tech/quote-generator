@@ -130,19 +130,17 @@
                 <summary class="text-base font-bold text-slate-700 cursor-pointer select-none">จัดการ Inventory</summary>
                 <div class="mt-4 pt-4 border-t">
                     <div class="space-y-3">
-                        <button class="w-full inline-flex items-center justify-center px-4 py-2 bg-white border border-slate-300 rounded-md font-semibold text-sm text-slate-700 hover:bg-slate-50" onclick="syncInventory()">
-                            <i data-lucide="refresh-cw" class="w-4 h-4 mr-2"></i> ซิงก์ข้อมูล
+                        <button class="w-full inline-flex items-center justify-center px-4 py-2 bg-white border border-slate-300 rounded-md font-semibold text-sm text-slate-700 hover:bg-slate-50" id="inventory-sync" disabled>
+                            <i data-lucide="refresh-cw" class="w-4 h-4 mr-2"></i> ซิงก์สต๊อก
                         </button>
-                        <button class="w-full inline-flex items-center justify-center px-4 py-2 bg-white border border-slate-300 rounded-md font-semibold text-sm text-slate-700 hover:bg-slate-50" onclick="clearInventory()">
+                        <button class="w-full inline-flex items-center justify-center px-4 py-2 bg-white border border-slate-300 rounded-md font-semibold text-sm text-slate-700 hover:bg-slate-50" id="inventory-clear">
                             <i data-lucide="trash-2" class="w-4 h-4 mr-2"></i> ล้างข้อมูล
                         </button>
-                    </div>
-                    <div class="mt-4 text-center text-xs text-slate-500">
-                        <span id="invStatus">Inventory: ยังไม่โหลด</span>
+                        <button class="w-full inline-flex items-center justify-center px-4 py-2 bg-white border border-slate-300 rounded-md font-semibold text-sm text-slate-700 hover:bg-slate-50" id="inventory-logout" type="button" hidden>ออกจากระบบคลัง</button>
                     </div>
                 </div>
             </details>
-            <div id="invSyncTime" class="text-xs text-slate-400 text-center border-t mt-3 pt-3"></div>
+            <div id="invStatus" role="status" class="text-xs text-slate-500 text-center border-t mt-3 pt-3">Inventory: กำลังเชื่อมต่อ</div>
         </div>
 
         <!-- History Card -->
@@ -176,10 +174,7 @@
     import { getFirestore, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, getDoc, doc, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
     
     /* ===== CONFIG / STATE ===== */
-    const INV_KEY = 'inventoryDataV1';
     const COMPANY_INFO_KEY = 'companyInfoSettings';
-    const INV_SYNC_TIME_KEY = 'inventorySyncTimestamp';
-    const INVENTORY_SOURCE_URL = 'https://raw.githubusercontent.com/kjakkrid1992-tech/loyverse-export-public/main/data/loyverse-price-latest.csv';
 
     const DEFAULT_SETTINGS = {
         minOrderMultiplier: 8,
@@ -436,86 +431,67 @@
 
 
     /* ===== INVENTORY MANAGEMENT ===== */
-    window.setInvStatus = function(t) { document.getElementById('invStatus').innerText = 'Inventory: ' + t; }
-    function renderSyncStatus() {
-        const syncTime = localStorage.getItem(INV_SYNC_TIME_KEY);
-        const syncTimeEl = document.getElementById('invSyncTime');
-        if (syncTime) {
-            syncTimeEl.textContent = `ซิงก์ล่าสุด: ${syncTime}`;
-        } else {
-            syncTimeEl.textContent = 'ยังไม่ได้ซิงก์ข้อมูล';
+    function setInvStatus(t) { document.getElementById('invStatus').innerText = 'Inventory: ' + t; }
+    function useInventory(text) {
+        const rows = parseCSV(text) || [];
+        if (!rows.length) throw new Error('ไฟล์ว่างหรือรูปแบบไม่ถูกต้อง');
+
+        const headers = rows[0].map(h => (h || '').toString().trim());
+
+        // --- REFACTORED HEADER FINDING LOGIC ---
+        const findHeaderIndex = (headerArray, candidates) => {
+            const lowerHeaders = headerArray.map(h => h.toLowerCase());
+            for (const cand of candidates) {
+                const index = lowerHeaders.findIndex(h => h.includes(cand));
+                if (index > -1) {
+                    return index;
+                }
+            }
+            return -1;
+        };
+
+        const idx = {
+            sku: findHeaderIndex(headers, ['sku', 'variant sku']),
+            barcode: findHeaderIndex(headers, ['barcode']),
+            name: findHeaderIndex(headers, ['item name', 'name']),
+            cost: findHeaderIndex(headers, ['cost']),
+            retail_price: findHeaderIndex(headers, ['price', 'retail price']),
+            stock: findHeaderIndex(headers, ['in stock', 'stock'])
+        };
+        // --- END REFACTORED LOGIC ---
+
+        if (idx.name === -1 && idx.sku === -1 && idx.barcode === -1) {
+            throw new Error('ไม่พบคอลัมน์ที่จำเป็น (SKU/Barcode/Name)');
         }
+
+        const list = [];
+        for (let i = 1; i < rows.length; i++) {
+            const r = rows[i];
+            if (!r || !r.length) continue;
+            const sku = idx.sku > -1 ? (r[idx.sku] || '').toString().trim() : '';
+            const barcode = idx.barcode > -1 ? (r[idx.barcode] || '').toString().trim() : '';
+            const name = idx.name > -1 ? (r[idx.name] || '').toString().trim() : '';
+            const cost = idx.cost > -1 ? (r[idx.cost] || '').toString().trim() : '';
+            const retail_price = idx.retail_price > -1 ? (r[idx.retail_price] || '').toString().trim() : '';
+            const stock = idx.stock > -1 ? (r[idx.stock] || '').toString().trim() : null;
+            if (sku || barcode || name) {
+                list.push({ barcode, sku, name, cost, retail_price, stock });
+            }
+        }
+        INVENTORY = list;
+        return INVENTORY.length;
     }
-    ;(function initInventoryFromLocal() { try { const raw = localStorage.getItem(INV_KEY); if (raw) { const arr = JSON.parse(raw); if (Array.isArray(arr)) { INVENTORY = arr; setInvStatus(`โหลดแล้ว ${INVENTORY.length.toLocaleString('th-TH')} รายการ`); } } } catch {} })();
-    window.clearInventory = function() { INVENTORY = []; localStorage.removeItem(INV_KEY); localStorage.removeItem(INV_SYNC_TIME_KEY); setInvStatus('ยังไม่โหลด'); renderSyncStatus(); alert('ล้างข้อมูล Inventory แล้ว'); }
-    function saveInventoryToLocal() { try { localStorage.setItem(INV_KEY, JSON.stringify(INVENTORY)); setInvStatus(`โหลดแล้ว ${INVENTORY.length.toLocaleString('th-TH')} รายการ`);} catch { setInvStatus('บันทึกไม่สำเร็จ (พื้นที่เต็ม)'); } }
-    
-    window.syncInventory = async function(auto = false) {
+
+    function initPrivateInventory() {
         try {
-            setInvStatus('กำลังซิงก์...');
-            const resp = await fetch(INVENTORY_SOURCE_URL, { cache: 'no-store' });
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            
-            const text = await resp.text();
-            const rows = parseCSV(text) || [];
-            if (!rows.length) throw new Error('ไฟล์ว่างหรือรูปแบบไม่ถูกต้อง');
-
-            const headers = rows[0].map(h => (h || '').toString().trim());
-
-            // --- REFACTORED HEADER FINDING LOGIC ---
-            const findHeaderIndex = (headerArray, candidates) => {
-                const lowerHeaders = headerArray.map(h => h.toLowerCase());
-                for (const cand of candidates) {
-                    const index = lowerHeaders.findIndex(h => h.includes(cand));
-                    if (index > -1) {
-                        return index;
-                    }
-                }
-                return -1;
-            };
-
-            const idx = {
-                sku: findHeaderIndex(headers, ['sku', 'variant sku']),
-                barcode: findHeaderIndex(headers, ['barcode']),
-                name: findHeaderIndex(headers, ['item name', 'name']),
-                cost: findHeaderIndex(headers, ['cost']),
-                retail_price: findHeaderIndex(headers, ['price', 'retail price']),
-                stock: findHeaderIndex(headers, ['in stock', 'stock'])
-            };
-            // --- END REFACTORED LOGIC ---
-
-            if (idx.name === -1 && idx.sku === -1 && idx.barcode === -1) {
-                throw new Error('ไม่พบคอลัมน์ที่จำเป็น (SKU/Barcode/Name)');
-            }
-
-            const list = [];
-            for (let i = 1; i < rows.length; i++) {
-                const r = rows[i];
-                if (!r || !r.length) continue;
-                const sku = idx.sku > -1 ? (r[idx.sku] || '').toString().trim() : '';
-                const barcode = idx.barcode > -1 ? (r[idx.barcode] || '').toString().trim() : '';
-                const name = idx.name > -1 ? (r[idx.name] || '').toString().trim() : '';
-                const cost = idx.cost > -1 ? (r[idx.cost] || '').toString().trim() : '';
-                const retail_price = idx.retail_price > -1 ? (r[idx.retail_price] || '').toString().trim() : '';
-                const stock = idx.stock > -1 ? (r[idx.stock] || '').toString().trim() : null;
-                if (sku || barcode || name) {
-                    list.push({ barcode, sku, name, cost, retail_price, stock });
-                }
-            }
-            INVENTORY = list;
-            saveInventoryToLocal();
-            
-            const timestamp = new Date().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
-            localStorage.setItem(INV_SYNC_TIME_KEY, timestamp);
-            renderSyncStatus();
-            setInvStatus(`ซิงก์แล้ว ${INVENTORY.length.toLocaleString('th-TH')} รายการ`);
-            if (!auto) alert('ซิงก์ Inventory สำเร็จ');
-
-        } catch (err) {
-            console.error("Sync Error:", err);
-            setInvStatus('ซิงก์ไม่สำเร็จ');
-            if (!auto) alert('ซิงก์ Inventory ไม่สำเร็จ:\n' + err.message);
-        }
+            localStorage.removeItem('inventoryDataV1');
+            localStorage.removeItem('inventorySyncTimestamp');
+        } catch {}
+        import('./legacy-inventory.js').then(({ connectInventory }) => connectInventory({
+            apply: useInventory,
+            clear: () => { INVENTORY = []; closeAC(); },
+            status: setInvStatus
+        })).catch(() => setInvStatus('เชื่อมต่อระบบคลังสินค้าไม่สำเร็จ'));
     }
 
     function parseCSV(text) { const rows = []; let i = 0, cur = '', row = [], inq = false; while (i < text.length) { const ch = text[i]; if (inq) { if (ch == '"') { if (text[i + 1] == '"') { cur += '"'; i++; } else inq = false; } else cur += ch; } else { if (ch == '"') inq = true; else if (ch == ',') { row.push(cur); cur = ''; } else if (ch == '\r') { } else if (ch == '\n') { row.push(cur); rows.push(row); row = []; cur = ''; } else cur += ch; } i++; } row.push(cur); rows.push(row); return rows.filter(r => r.length && r.some(x => (x || '').toString().trim() != '')); }
@@ -1095,10 +1071,9 @@
         lucide.createIcons(); 
         loadCompanyInfo();
         bindEventListeners(); 
-        syncInventory(true); 
+        initPrivateInventory();
         renderQuoteTable(); 
         initFirebase();
-        renderSyncStatus();
     }
 
     // Run app
